@@ -46,25 +46,43 @@ jobs:
           node qa/scripts/select-regression.mjs < changed.txt > by-script.txt
           cat by-script.txt
 
-      - name: LLM-селектор
+      - name: LLM-селектор і рекомендації
         run: |
           npm install -g @anthropic-ai/claude-code
-          { echo "## Папки колекції"; cat folders.txt; echo; echo "## Diff"; cat pr.diff; } > "$RUNNER_TEMP/context.txt"
+          {
+            echo "## Папки колекції"; cat folders.txt; echo
+            echo "## Опис тестів у папках"
+            jq -r '.folders | to_entries[] | "### \(.key)\n\(.value)\n"' qa/regression-map.json
+            echo "## Diff"; cat pr.diff
+          } > "$RUNNER_TEMP/context.txt"
           cd "$RUNNER_TEMP"
-          if claude -p "Ти QA. Нижче список папок Postman-колекції і diff PR. Нічого не читай і не запускай, відповідай лише за цим текстом. \
-          Вибери папки, які треба перезапустити. Формат: один рядок на папку, 'назва папки | причина'. Якщо API не зачеплено, нічого не пиши." \
+          if claude -p "Ти QA. Нижче список папок Postman-колекції, опис тестів у них і diff PR. Нічого не читай і не запускай, відповідай лише за цим текстом.
+          Дай відповідь із двох частин, без вступу і висновків.
+
+          Частина 1. Вибери папки, які треба перезапустити. Формат: один рядок на папку, 'назва папки | причина'. Назву копіюй зі списку символ у символ. Якщо API не зачеплено, у цій частині нічого не пиши.
+
+          Потім окремий рядок: === RECOMMENDATIONS ===
+
+          Частина 2. Порівняй diff з описом тестів. Які API-тести треба додати або змінити, бо наявні не перевіряють цю зміну? Для зміненої межі пропонуй значення на межі та одразу за нею.
+          Формат: маркований список, максимум 5 пунктів. У кожному: ДОДАТИ або ЗМІНИТИ, папка, вхідні дані, очікуваний результат, чому наявних тестів не вистачає.
+          Не вигадуй того, чого немає в diff або описі: якщо очікуваний результат невідомий, напиши 'уточнити'. Якщо нових API-тестів не треба, напиши один рядок: Нові тести не потрібні." \
             --model sonnet --max-turns 3 < context.txt > llm-out.txt 2> llm-error.txt; then
-            cp llm-out.txt "$GITHUB_WORKSPACE/llm.txt"
+            awk '/RECOMMENDATIONS/ {exit} {print}' llm-out.txt > "$GITHUB_WORKSPACE/llm.txt"
+            awk 'found {print} /RECOMMENDATIONS/ {found=1}' llm-out.txt > "$GITHUB_WORKSPACE/recommendations.txt"
           else
             { echo "LLM не відповіла, запускаю всі папки."; echo "stdout:"; cat llm-out.txt; echo "stderr:"; cat llm-error.txt; } > "$GITHUB_WORKSPACE/llm.txt"
             cp "$GITHUB_WORKSPACE/folders.txt" "$GITHUB_WORKSPACE/by-llm.txt"
           fi
           cd "$GITHUB_WORKSPACE"
+          if [ ! -s recommendations.txt ]; then
+            echo "LLM не дала рекомендацій." > recommendations.txt
+          fi
           if [ ! -f by-llm.txt ]; then
             cut -d'|' -f1 llm.txt | sed -E 's/^[-*[:space:]`]+//; s/[[:space:]`]+$//' \
               | grep -Fx -f folders.txt > by-llm.txt || true
           fi
           cat llm.txt
+          echo "Рекомендації:"; cat recommendations.txt
 
       - name: Postman CLI — запуск вибраних папок
         run: |
@@ -87,6 +105,7 @@ jobs:
             echo "### Smart regression"
             echo "**Скрипт-мапінг:**"; cat by-script.txt 2>/dev/null || echo "не запускався"; echo
             echo "**LLM-селектор:**"; echo '```'; cat llm.txt 2>/dev/null || echo "не запускався"; echo '```'
+            echo "**Рекомендації щодо тестів:**"; echo; cat recommendations.txt 2>/dev/null || echo "не запускався"; echo
             echo "**Результат Postman:**"; echo '```'; tail -40 run.txt 2>/dev/null || echo "не запускався"; echo '```'
           } > comment.md
           gh pr comment ${{ github.event.pull_request.number }} --body-file comment.md
