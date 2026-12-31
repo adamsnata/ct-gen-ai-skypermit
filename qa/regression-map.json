@@ -1,99 +1,27 @@
 {
-  "folders": {
-    "00 Setup": "Підготовчі запити: POST /operators (очікує 201, authorisation_level = L1), GET /zones (очікує 200 і знаходить активну зону OPEN з required_authorisation_level L1 без curfew), POST /pilots та POST /aircraft (очікують 201). Скрипти фіксують slot = 0, унікальні email, national_id і серійний номер із часовою позначкою, rating R_BASIC, certified_on = сьогодні мінус 30 днів. MTOM дрона береться з вагової категорії зони за мапою C0 = 500, C1 = 2000, C2 = 8000, C3 = 20000 г. Також зберігаються zone_code і zone_ceiling.",
-    "02 Auth & session": "Перевіряє POST /auth/login, GET /auth/me, POST /auth/logout і POST /operators. Коди: 200 для входу та /auth/me (id, email, authorisation_level = L1), 400 для пароля з 7 символів, реєстрації без national_id і входу без пароля, 401 для неправильного пароля. Після logout очікується {\"ok\": true}, далі GET /auth/me повертає 401, а після повторного входу знову 200. Довжину неправильного пароля фіксує скрипт: 7 символів.",
-    "03 Operators": "Єдиний тест, GET /operators/{operator_id} для власного оператора, очікує 200. Звіряє id, email і national_id із тими, що створено в Setup, і authorisation_level = L1. Інших меж чи кодів помилок у папці немає.",
-    "04 Pilots": "Перевіряє POST /pilots, GET /pilots, GET /pilots/{id}. Реєстрація дає 201 (operator_id, rating = R_BASIC, certified_on збігається з надісланим), без rating дає 400, GET /pilots/{{$guid}} дає 404. Список містить створеного пілота, а в усіх рядках operator_id збігається з оператором, а currency_status це CURRENT або LAPSED. Пілот із certified_on = сьогодні мінус 30 днів має CURRENT і непорожній currency_expires_on. Для LAPSED скрипт ставить certified_on на 1-ше число місяця, 19 місяців тому. Rating завжди R_BASIC.",
-    "05 Aircraft": "Перевіряє POST /aircraft, GET /aircraft, GET /aircraft/{id}. Реєстрація з mtom_grams з Setup дає 201, а mtom_grams = 0 дає 400. Межі ваги: 900 г дає weight_band C0, 901 г дає C1, 30000 г дає C3. Список містить створений дрон, у кожному рядку operator_id збігається, а weight_band це C0, C1, C2 або C3. Невідомий id дає 404. Скрипти фіксують manufacturer = QA, model = ALL-EP та унікальний серійний номер.",
-    "06 Zones": "Перевіряє GET /zones і GET /zones/{code}. Список дає 200 і непорожній масив, у кожної зони code, zone_class (OPEN, CONTROLLED або RESTRICTED), ціле ceiling_metres, permitted_bands (C0–C3), required_authorisation_level (L1, L2 або L3) і булеве active. GET за zone_code із Setup повертає code і ceiling_metres, а GET /zones/QA-NO-SUCH-ZONE дає 404.",
-    "07 Flight requests — create, read, list": "Перевіряє POST /flight-requests, GET /flight-requests/{id} і список із фільтрами state, zone_code, from/to. Створення дає 201: state = DRAFT, failing_gate і submitted_at дорівнюють null. Помилки: 400 без zone_code, з висотою 0, з flight_purpose у 2001 символ, з невідомим state=FLYING або з id not-a-uuid, 404 для невідомої зони, пілота чи запиту. flight_purpose у 2000 символів дає 201. Вікно складає 60 хвилин, початок не раніше ніж через 7 годин, висота береться з стелі зони, але не більше 50 (мінімум 1). Фільтр за датами охоплює window_start ±60 с.",
-    "08 Flight requests — validate & submit": "Перевіряє POST /flight-requests/{id}/validate і /submit. Висота, що дорівнює стелі зони, дає на validate 200 {\"ok\": true}, а висота стеля + 1 дає 422 з failing_gate = ZONE, rule_reference = \"ZC-2026.1 §2\" і непорожнім message, запит лишається DRAFT. Submit валідної чернетки дає 200, state = UNDER_REVIEW, submitted_at непорожній, failing_gate = null. Повторний submit дає 409. Submit із висотою стеля + 1 дає 422 з тими ж ZONE та rule_reference, після чого GET показує REJECTED, rejection_reason непорожній, decided_by = null. Validate і submit для випадкового guid дають 404. Висота стеля + 1 фіксується скриптом. Вікно польоту кожної заявки рівно 60 хвилин (window_end = window_start + 60 хв), дрон береться з Setup.",
-    "09 Reviewer — approve & reject": "Перевіряє POST /flight-requests/{id}/approve і /reject від імені рецензента. Спершу під оператором A створюється й подається по п'ять запитів плюс одна чернетка, потім logout. Approve дає 200, state = APPROVED, decided_by збігається з reviewerId із environment, decided_at непорожній. Повторний approve і approve чернетки дають 409. Approve і reject без заголовка рецензента дають 400, а reject із порожнім тілом {} теж 400, при цьому запит лишається UNDER_REVIEW. Reject з note дає 200, state = REJECTED, rejection_reason непорожній, а повторний reject дає 409. Approve і reject для guid дають 404.",
-    "10 Reviewer — cross-operator reads": "Після того як оператор A створив і подав запити, а рецензент затвердив один із них, перевіряються читання від імені рецензента, що не є власником. Усі запити дають 200: GET /operators/{id}, GET /pilots/{id} (currency_status = CURRENT), GET /aircraft/{id} (weight_band C0–C3), GET /flight-requests/{id} (state = APPROVED), список із operator_id і зі state=UNDER_REVIEW (кожен рядок у цьому стані), а також POST validate чернетки ({\"ok\": true}, стан лишається DRAFT). GET /operators/{guid} дає 404.",
-    "11 Unauthenticated access": "Після logout перевіряється доступ без сесії. GET /pilots, POST /pilots, GET /aircraft, POST та GET /flight-requests, GET /flight-requests/{id}, validate, submit, cancel і GET /operators/{id} дають 401. Виняток, GET /zones без автентифікації дає 200 і масив. Наприкінці папки оператор A знову входить.",
-    "12 Flight requests — cancel": "Перевіряє POST /flight-requests/{id}/cancel. Скасування чернетки, запиту в UNDER_REVIEW і запиту в APPROVED (його перед тим затвердив рецензент) дає 200 і state = CANCELLED, що підтверджує GET. Повторний cancel дає 409. Запит, відхилений на submit через висоту стеля + 1 (422, failing_gate = ZONE, rule_reference \"ZC-2026.1 §2\"), скасувати не можна: 409. Cancel для guid дає 404.",
-    "13 Cross-operator access": "Після реєстрації оператора B і виходу оператора A перевіряється доступ B до чужих даних. GET оператора A, його пілота, дрона і запиту, а також validate, submit і cancel запиту A дають 403. Список GET /flight-requests?operator_id=A дає 200, але без жодного рядка оператора A та без його чернетки. GET /pilots для B дає 200 без пілота A. Дані B (email, national_id, пароль) генерує скрипт, а статус 201 і непорожній id оператора B перевіряються."
-  },
-  "files": {
-    "app/api/v1/auth/login/route.ts": [
-      "02 Auth & session"
-    ],
-    "app/api/v1/auth/logout/route.ts": [
-      "02 Auth & session"
-    ],
-    "app/api/v1/auth/me/route.ts": [
-      "02 Auth & session"
-    ],
-    "app/api/v1/operators/route.ts": [
-      "03 Operators"
-    ],
-    "app/api/v1/operators/[id]/route.ts": [
-      "03 Operators"
-    ],
-    "app/api/v1/pilots/route.ts": [
-      "04 Pilots"
-    ],
-    "app/api/v1/pilots/[id]/route.ts": [
-      "04 Pilots"
-    ],
-    "app/api/v1/aircraft/route.ts": [
-      "05 Aircraft"
-    ],
-    "app/api/v1/aircraft/[id]/route.ts": [
-      "05 Aircraft"
-    ],
-    "app/api/v1/zones/route.ts": [
-      "06 Zones"
-    ],
-    "app/api/v1/zones/[code]/route.ts": [
-      "06 Zones"
-    ],
-    "app/api/v1/flight-requests/route.ts": [
-      "07 Flight requests — create, read, list"
-    ],
-    "app/api/v1/flight-requests/[id]/route.ts": [
-      "07 Flight requests — create, read, list"
-    ],
-    "app/api/v1/flight-requests/[id]/validate/route.ts": [
-      "08 Flight requests — validate & submit"
-    ],
-    "app/api/v1/flight-requests/[id]/submit/route.ts": [
-      "08 Flight requests — validate & submit"
-    ],
-    "app/api/v1/flight-requests/[id]/approve/route.ts": [
-      "09 Reviewer — approve & reject"
-    ],
-    "app/api/v1/flight-requests/[id]/reject/route.ts": [
-      "09 Reviewer — approve & reject"
-    ],
-    "app/api/v1/flight-requests/[id]/cancel/route.ts": [
-      "12 Flight requests — cancel"
-    ],
-    "lib/gates/pipeline.ts": [
-      "08 Flight requests — validate & submit"
-    ],
-    "lib/gates/pilot-gate.ts": [
-      "08 Flight requests — validate & submit"
-    ],
-    "lib/gates/aircraft-gate.ts": [
-      "08 Flight requests — validate & submit"
-    ],
-    "lib/gates/zone-gate.ts": [
-      "08 Flight requests — validate & submit"
-    ],
-    "lib/gates/time-window-gate.ts": [
-      "08 Flight requests — validate & submit"
-    ],
-    "lib/state-machine.ts": [
-      "08 Flight requests — validate & submit",
-      "09 Reviewer — approve & reject",
-      "12 Flight requests — cancel"
-    ],
-    "lib/auth.ts": [
-      "02 Auth & session",
-      "10 Reviewer — cross-operator reads",
-      "11 Unauthenticated access",
-      "13 Cross-operator access"
-    ]
-  }
+  "app/api/v1/auth/login/route.ts": ["02 Auth & session"],
+  "app/api/v1/auth/logout/route.ts": ["02 Auth & session"],
+  "app/api/v1/auth/me/route.ts": ["02 Auth & session"],
+  "app/api/v1/operators/route.ts": ["03 Operators"],
+  "app/api/v1/operators/[id]/route.ts": ["03 Operators"],
+  "app/api/v1/pilots/route.ts": ["04 Pilots"],
+  "app/api/v1/pilots/[id]/route.ts": ["04 Pilots"],
+  "app/api/v1/aircraft/route.ts": ["05 Aircraft"],
+  "app/api/v1/aircraft/[id]/route.ts": ["05 Aircraft"],
+  "app/api/v1/zones/route.ts": ["06 Zones"],
+  "app/api/v1/zones/[code]/route.ts": ["06 Zones"],
+  "app/api/v1/flight-requests/route.ts": ["07 Flight requests — create, read, list"],
+  "app/api/v1/flight-requests/[id]/route.ts": ["07 Flight requests — create, read, list"],
+  "app/api/v1/flight-requests/[id]/validate/route.ts": ["08 Flight requests — validate & submit"],
+  "app/api/v1/flight-requests/[id]/submit/route.ts": ["08 Flight requests — validate & submit"],
+  "app/api/v1/flight-requests/[id]/approve/route.ts": ["09 Reviewer — approve & reject"],
+  "app/api/v1/flight-requests/[id]/reject/route.ts": ["09 Reviewer — approve & reject"],
+  "app/api/v1/flight-requests/[id]/cancel/route.ts": ["12 Flight requests — cancel"],
+  "lib/gates/pipeline.ts": ["08 Flight requests — validate & submit"],
+  "lib/gates/pilot-gate.ts": ["08 Flight requests — validate & submit"],
+  "lib/gates/aircraft-gate.ts": ["08 Flight requests — validate & submit"],
+  "lib/gates/zone-gate.ts": ["08 Flight requests — validate & submit"],
+  "lib/gates/time-window-gate.ts": ["08 Flight requests — validate & submit"],
+  "lib/state-machine.ts": ["08 Flight requests — validate & submit", "09 Reviewer — approve & reject", "12 Flight requests — cancel"],
+  "lib/auth.ts": ["02 Auth & session", "10 Reviewer — cross-operator reads", "11 Unauthenticated access", "13 Cross-operator access"]
 }
